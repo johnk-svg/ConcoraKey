@@ -1,0 +1,6 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+
+# Private planning notes (kept locally, not published)
+Scripture Hotkey Tool Build Plan.md

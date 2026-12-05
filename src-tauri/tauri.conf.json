@@ -1,0 +1,68 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ConcoraKey",
+  "version": "0.1.0",
+  "identifier": "com.concora.key",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "bar",
+        "title": "ConcoraKey",
+        "width": 584,
+        "height": 124,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "resizable": false,
+        "transparent": true,
+        "shadow": false
+      },
+      {
+        "label": "home",
+        "url": "home.html",
+        "title": "ConcoraKey",
+        "width": 360,
+        "height": 460,
+        "resizable": false,
+        "maximizable": false,
+        "center": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "Concora",
+    "shortDescription": "Insert Bible verses into any text input field",
+    "longDescription": "Press Ctrl+Alt+B in any app, type a Bible reference or words you remember, and press Enter to insert the verse where you were typing.",
+    "category": "Productivity",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
+  }
+}
