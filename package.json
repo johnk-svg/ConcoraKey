@@ -1,10 +1,11 @@
 {
   "name": "concora-key",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "scripts": {
     "tauri": "tauri",
-    "dev": "tauri dev"
+    "dev": "tauri dev",
+    "release": "node scripts/release.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

@@ -52,15 +52,19 @@
         font: 20px "Segoe UI", system-ui, sans-serif;
       }
       input::placeholder { color: #6f747c; }
-      .version-chip {
-        flex: none;
-        padding: 3px 8px;
+      /* Translation tiles */
+      .tiles { flex: none; display: flex; gap: 4px; }
+      .tile {
+        padding: 3px 7px;
         border: 1px solid #4a4e55;
         border-radius: 6px;
+        background: transparent;
         color: var(--muted);
-        font-size: 12px;
-        line-height: 1.2;
+        font: 12px/1.2 "Segoe UI", system-ui, sans-serif;
+        cursor: pointer;
       }
+      .tile:hover { color: var(--text); border-color: #6f747c; }
+      .tile.active { border-color: var(--accent); background: rgba(143, 208, 255, 0.14); color: var(--accent); }
 
       /* Suggestion list */
       .list {
@@ -134,9 +138,8 @@
             <circle cx="11" cy="11" r="7" />
             <path d="M20 20l-3.5-3.5" />
           </svg>
-          <input id="q" autofocus spellcheck="false" autocomplete="off" placeholder="Type a reference or words from a verse" />
-          <!-- Static for now; becomes the translation picker later. -->
-          <span class="version-chip" id="version">KJV</span>
+          <input id="q" autofocus spellcheck="false" autocomplete="off" placeholder="Reference or words from a verse" />
+          <div class="tiles" id="tiles"></div>
         </div>
 
         <div class="list" id="list" hidden></div>
@@ -176,8 +179,52 @@
         });
       }).observe($("panel"));
 
+      // Translation tiles. `translations.current` is the saved choice; a reference typed
+      // with a code ("jn 3:16 web") shows that one highlighted instead, for this lookup only.
+      const tiles = $("tiles");
+      let translations = { list: [], current: "" };
+
+      function renderTiles() {
+        const shown = (state.kind === "preview" && state.translation) || translations.current;
+        tiles.replaceChildren(
+          ...translations.list.map((t) => {
+            const b = document.createElement("button");
+            b.className = "tile" + (t.code === shown ? " active" : "");
+            b.textContent = t.code;
+            b.title = t.name;
+            b.tabIndex = -1;
+            b.addEventListener("mousedown", (e) => {
+              e.preventDefault(); // keep focus in the input
+              chooseTranslation(t.code);
+            });
+            return b;
+          })
+        );
+      }
+
+      async function loadTranslations() {
+        translations = await invoke("translations");
+        renderTiles();
+      }
+
+      async function chooseTranslation(code) {
+        if (code === translations.current) return;
+        translations.current = await invoke("set_translation", { code });
+        renderTiles();
+        if (input.value.trim()) refresh();
+      }
+
+      // Ctrl+Left/Right: the previous or next translation.
+      function cycleTranslation(step) {
+        const list = translations.list;
+        if (!list.length) return;
+        const i = list.findIndex((t) => t.code === translations.current);
+        chooseTranslation(list[(i + step + list.length) % list.length].code);
+      }
+
       const FOOTERS = {
         suggest: "Up/Down choose · Tab accept · Enter insert · Esc close",
+        preview: "Enter insert · Ctrl+Left/Right change translation · Esc close",
         results: "Up/Down choose · Enter insert · Tab show full passage · Esc close",
       };
       const DEFAULT_FOOTER = FOOTERS.suggest;
@@ -215,6 +262,7 @@
       }
 
       function render() {
+        renderTiles();
         list.hidden = !items();
         list.classList.toggle("results", state.kind === "results");
         footer.textContent = FOOTERS[state.kind] || DEFAULT_FOOTER;
@@ -322,6 +370,12 @@
         reset();
         input.focus();
       });
+      // Switched from the home window.
+      listen("translation-changed", (e) => {
+        translations.current = e.payload;
+        renderTiles();
+      });
+      loadTranslations();
       window.addEventListener("focus", () => input.focus());
       // The bar hides when it loses focus; start clean next time.
       window.addEventListener("blur", reset);
@@ -330,6 +384,11 @@
       input.addEventListener("keydown", (e) => {
         const book = activeBook();
         const hit = activeHit();
+        if (e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+          e.preventDefault();
+          cycleTranslation(e.key === "ArrowRight" ? 1 : -1);
+          return;
+        }
         switch (e.key) {
           case "ArrowDown":
           case "ArrowUp":

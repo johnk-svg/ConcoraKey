@@ -2,7 +2,9 @@ mod bible;
 mod format;
 mod reference;
 mod search;
+mod settings;
 mod tray;
+mod update;
 mod win;
 
 use bible::Translation;
@@ -185,9 +187,62 @@ fn fit_bar(window: WebviewWindow, panel_height: f64, dpr: f64, seq: u64) {
     let _ = window.set_size(window_size(panel_height, z));
 }
 
-fn settings() -> (&'static dyn Translation, FormatOptions) {
-    // Phase 2: load these from a saved settings file.
-    (bible::translation("KJV").expect("KJV is bundled"), FormatOptions::default())
+#[derive(serde::Serialize)]
+struct TranslationRow {
+    code: &'static str,
+    name: &'static str,
+}
+
+#[derive(serde::Serialize)]
+struct Translations {
+    list: Vec<TranslationRow>,
+    current: &'static str,
+}
+
+#[tauri::command]
+fn translations() -> Translations {
+    Translations {
+        list: bible::TRANSLATIONS.iter().map(|&(code, name)| TranslationRow { code, name }).collect(),
+        current: settings::current_code(),
+    }
+}
+
+/// Switch and save the translation, and tell both windows.
+#[tauri::command]
+fn set_translation(app: AppHandle, code: String) -> Result<&'static str, String> {
+    let code = settings::set_translation(&code).ok_or_else(|| format!("Unknown translation {code}"))?;
+    let _ = app.emit("translation-changed", code);
+    // Build its search index now, so searching straight after switching is instant.
+    std::thread::spawn(|| {
+        search::index(settings::current());
+    });
+    Ok(code)
+}
+
+/// A reference may end with a translation code to use just this once: "jn 3:16 web".
+/// Only after a chapter number, so a search like "spider's web" is left alone.
+fn split_translation(query: &str) -> (&str, Option<&'static dyn Translation>) {
+    let trimmed = query.trim_end();
+    if let Some((rest, last)) = trimmed.rsplit_once(char::is_whitespace) {
+        if let Some(t) = bible::translation(last) {
+            let (_, numbers) = reference::split_book(rest.trim());
+            if !rest.trim_start().starts_with('?') && !numbers.trim().is_empty() {
+                return (rest, Some(t));
+            }
+        }
+    }
+    (query, None)
+}
+
+/// The translation and passage format to use for this text, and the text without any code.
+fn settings_for(query: &str) -> (&str, &'static dyn Translation, FormatOptions) {
+    let (rest, typed) = split_translation(query);
+    (rest, typed.unwrap_or_else(settings::current), FormatOptions::default())
+}
+
+/// For a passage made only of verses this translation leaves out, e.g. Acts 8:37 in the BSB.
+fn left_out(p: &reference::Passage, t: &dyn Translation) -> String {
+    format!("The {} leaves out {} (it isn't in the oldest manuscripts)", t.code(), reference::display(p, t))
 }
 
 #[derive(serde::Serialize)]
@@ -202,7 +257,7 @@ struct BookRow {
 enum Lookup {
     Empty,
     Suggest { books: Vec<BookRow>, active: usize },
-    Preview { reference: String, text: String },
+    Preview { reference: String, text: String, translation: &'static str },
     /// Verses found from remembered wording.
     Results { hits: Vec<search::Hit>, active: usize },
     Error { message: String },
@@ -226,7 +281,7 @@ const PREVIEW_CHARS: usize = 1500;
 
 #[tauri::command]
 fn lookup(query: String) -> Lookup {
-    let (t, _) = settings();
+    let (query, t, _) = settings_for(&query);
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return Lookup::Empty;
@@ -256,6 +311,9 @@ fn lookup(query: String) -> Lookup {
     match reference::parse(&q, t) {
         Ok(p) => {
             let verses = reference::verses_of(&p, t);
+            if verses.is_empty() {
+                return Lookup::Error { message: left_out(&p, t) };
+            }
             let mut text = verses.iter().map(|v| v.2).collect::<Vec<_>>().join(" ");
             if let Some((cut, _)) = text.char_indices().nth(PREVIEW_CHARS) {
                 text.truncate(cut);
@@ -265,7 +323,7 @@ fn lookup(query: String) -> Lookup {
             if verses.len() > 1 {
                 reference = format!("{reference} · {} verses", verses.len());
             }
-            Lookup::Preview { reference, text }
+            Lookup::Preview { reference, text, translation: t.code() }
         }
         Err(message) => {
             // Numbers after several words that aren't a book are probably part of a
@@ -283,8 +341,11 @@ fn lookup(query: String) -> Lookup {
 #[tauri::command]
 async fn insert_passage(window: WebviewWindow, query: String) -> Result<(), String> {
     // Resolve first so a bad reference keeps the bar open with an error.
-    let (t, opts) = settings();
-    let p = reference::parse(&query, t)?;
+    let (query, t, opts) = settings_for(&query);
+    let p = reference::parse(query, t)?;
+    if reference::verses_of(&p, t).is_empty() {
+        return Err(left_out(&p, t));
+    }
     let text = format::format(&p, t, &opts);
 
     let prev = PREV_HWND.load(Ordering::SeqCst);
@@ -322,7 +383,9 @@ pub fn run() {
                 })
                 .build(),
         )
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            settings::load(app.handle());
             tray::create(app.handle())?;
             tray::set_enabled(app.handle(), true);
             // Opened by the user: show the home window so they can see it's running.
@@ -330,10 +393,11 @@ pub fn run() {
             if !std::env::args().any(|a| a == AUTOSTART_ARG) {
                 show_home(app.handle());
             }
-            // Parse the bundled Bible now so the first lookup is instant.
+            // Parse the chosen Bible now so the first lookup is instant.
             std::thread::spawn(|| {
-                search::index(bible::kjv());
+                search::index(settings::current());
             });
+            update::start(app.handle());
             eprintln!("[ready] press Ctrl+Alt+B in any app; the home window switch pauses it");
             Ok(())
         })
@@ -358,7 +422,11 @@ pub fn run() {
             fit_home,
             set_switch,
             set_autostart,
-            quit_app
+            quit_app,
+            translations,
+            set_translation,
+            update::update_status,
+            update::install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -389,5 +457,30 @@ mod tests {
         assert_eq!(kind("jn 22"), "error");
         assert_eq!(kind("jhon 3:16"), "error"); // mistyped book, not a phrase
         assert_eq!(kind("?"), "empty");
+    }
+
+    #[test]
+    fn typed_translation_code() {
+        let code = |q: &str| match lookup(q.into()) {
+            Lookup::Preview { translation, .. } => translation,
+            _ => "not a preview",
+        };
+        assert_eq!(code("jn 3:16 web"), "WEB");
+        assert_eq!(code("jn 3:16 BSB"), "BSB");
+        assert_eq!(code("ps 23 kjv"), "KJV");
+        // Not after a reference: a word to search for, or a book name being typed.
+        assert_eq!(kind("spider web"), "results");
+        assert_eq!(kind("?spider web"), "results");
+        assert_eq!(kind("web"), "results");
+    }
+
+    #[test]
+    fn left_out_verses_explain_themselves() {
+        match lookup("acts 8:37 bsb".into()) {
+            Lookup::Error { message } => assert!(message.starts_with("The BSB leaves out Acts 8:37"), "{message}"),
+            _ => panic!("expected an explanation"),
+        }
+        assert_eq!(kind("acts 8:37 kjv"), "preview");
+        assert_eq!(kind("acts 8:36-38 bsb"), "preview");
     }
 }

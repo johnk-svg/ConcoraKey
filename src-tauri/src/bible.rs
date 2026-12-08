@@ -91,13 +91,14 @@ pub fn normalized_name(book: usize) -> String {
 
 /// A source of verse text. Books are 0-based indexes into `BOOKS`; chapters and verses are 1-based.
 pub trait Translation: Send + Sync {
-    fn code(&self) -> &str;
+    fn code(&self) -> &'static str;
     fn chapter_count(&self, book: usize) -> usize;
     fn verse_count(&self, book: usize, chapter: usize) -> usize;
     fn verse(&self, book: usize, chapter: usize, verse: usize) -> Option<&str>;
 }
 
-/// A translation bundled with the app as `[book][chapter][verse]` JSON.
+/// A translation bundled with the app as `[book][chapter][verse]` JSON. A verse the
+/// translation leaves out (e.g. Acts 8:37 in the BSB) is stored as "" so numbering lines up.
 pub struct Bundled {
     code: &'static str,
     books: Vec<Vec<Vec<String>>>,
@@ -113,7 +114,7 @@ impl Bundled {
 }
 
 impl Translation for Bundled {
-    fn code(&self) -> &str {
+    fn code(&self) -> &'static str {
         self.code
     }
     fn chapter_count(&self, book: usize) -> usize {
@@ -131,18 +132,69 @@ impl Translation for Bundled {
             .get(chapter.checked_sub(1)?)?
             .get(verse.checked_sub(1)?)
             .map(String::as_str)
+            .filter(|text| !text.is_empty())
     }
 }
+
+/// The bundled translations, in the order the pickers show them.
+pub static TRANSLATIONS: &[(&str, &str)] = &[
+    ("KJV", "King James Version"),
+    ("BSB", "Berean Standard Bible"),
+    ("WEB", "World English Bible"),
+];
 
 pub fn kjv() -> &'static Bundled {
     static KJV: OnceLock<Bundled> = OnceLock::new();
     KJV.get_or_init(|| Bundled::from_json("KJV", include_str!("../data/kjv.json")))
 }
 
-/// Look up a translation by code. The single entry point for adding more later.
+pub fn bsb() -> &'static Bundled {
+    static BSB: OnceLock<Bundled> = OnceLock::new();
+    BSB.get_or_init(|| Bundled::from_json("BSB", include_str!("../data/bsb.json")))
+}
+
+pub fn web() -> &'static Bundled {
+    static WEB: OnceLock<Bundled> = OnceLock::new();
+    WEB.get_or_init(|| Bundled::from_json("WEB", include_str!("../data/web.json")))
+}
+
+/// Look up a translation by code, case ignored. Each one is parsed the first time it is used.
 pub fn translation(code: &str) -> Option<&'static dyn Translation> {
     match code.to_ascii_uppercase().as_str() {
         "KJV" => Some(kjv()),
+        "BSB" => Some(bsb()),
+        "WEB" => Some(web()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_listed_translation_loads() {
+        for (code, _) in TRANSLATIONS {
+            let t = translation(code).unwrap_or_else(|| panic!("{code} is listed but not bundled"));
+            assert_eq!(t.code(), *code);
+            assert_eq!(t.verse(42, 11, 35), Some("Jesus wept."), "{code} John 11:35");
+        }
+    }
+
+    #[test]
+    fn left_out_verses_are_absent_but_numbered() {
+        // Acts 8:37 is left out of the BSB and WEB; verse 38 still follows it.
+        for t in [bsb(), web()] {
+            assert_eq!(t.verse(43, 8, 37), None, "{}", t.code());
+            assert!(t.verse(43, 8, 38).is_some(), "{}", t.code());
+            assert_eq!(t.verse_count(43, 8), 40, "{}", t.code());
+        }
+        assert!(kjv().verse(43, 8, 37).is_some());
+    }
+
+    #[test]
+    fn psalm_headings_are_not_verse_text() {
+        assert_eq!(bsb().verse(18, 23, 1), Some("The LORD is my shepherd; I shall not want."));
+        assert_eq!(web().verse(18, 23, 1), Some("Yahweh is my shepherd; I shall lack nothing."));
     }
 }

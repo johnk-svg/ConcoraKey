@@ -172,6 +172,8 @@ fn modernize(w: &str) -> &str {
         "sang" | "sung" => "sing",
         "ran" => "run",
         "sware" | "swore" | "sworn" => "swear",
+        // The WEB writes God's name where other translations have "the LORD".
+        "yahweh" | "jehovah" => "lord",
         "ere" => "before",
         "nigh" => "near",
         _ => w,
@@ -554,6 +556,19 @@ mod tests {
         within("whoever believes in him should not perish", false, 2, "John 3:16");
         within("god so loved the world that he gave his one and only son", false, 3, "John 3:16");
         within("i am the way the truth and the life", false, 3, "John 14:6");
+    }
+
+    #[test]
+    fn other_translations() {
+        use crate::bible::{bsb, web};
+        let first_in = |t: &'static dyn Translation, q: &str| {
+            search(q, false, t).first().map(|h| h.reference.clone()).unwrap_or_default()
+        };
+        assert_eq!(first_in(bsb(), "god so loved the world that he gave his one and only son"), "John 3:16");
+        assert_eq!(first_in(bsb(), "the lord is my shepherd"), "Psalm 23:1");
+        // The WEB says "Yahweh"; searching "the lord" still finds it.
+        assert_eq!(first_in(web(), "the lord is my shepherd"), "Psalm 23:1");
+        assert_eq!(first_in(web(), "jesus wept"), "John 11:35");
     }
 
     #[test]

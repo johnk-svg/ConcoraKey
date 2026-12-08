@@ -111,6 +111,40 @@
       .setting input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
       .setting label { cursor: pointer; flex: 1; }
 
+      /* Translation tiles */
+      .setting.translation { display: block; padding: 10px 0 12px; }
+      .translation .top { display: flex; justify-content: space-between; margin-bottom: 8px; }
+      .tiles { display: flex; gap: 6px; }
+      .tile {
+        flex: 1;
+        padding: 6px 0;
+        border: 1px solid #4a4e55;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--muted);
+        font: 600 13px "Segoe UI", system-ui, sans-serif;
+        cursor: pointer;
+      }
+      .tile:hover { color: var(--text); border-color: #6f747c; }
+      .tile[aria-checked="true"] { border-color: var(--accent); background: rgba(143, 208, 255, 0.14); color: var(--accent); }
+      .tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+      /* Update offer */
+      .update-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-color: var(--accent); }
+      .update-card .label { font-weight: 600; }
+      .update-card .state { color: var(--muted); font-size: 13px; margin-top: 2px; }
+      button.primary {
+        flex: none;
+        padding: 6px 14px;
+        border: none;
+        border-radius: 6px;
+        background: var(--accent);
+        color: #10202c;
+        font: 600 13px "Segoe UI", system-ui, sans-serif;
+        cursor: pointer;
+      }
+      button.primary:disabled { opacity: 0.6; cursor: default; }
+
       footer {
         margin-top: 4px;
         display: flex;
@@ -143,6 +177,14 @@
         </div>
       </header>
 
+      <div class="card update-card" id="update" hidden>
+        <div>
+          <div class="label">Update available</div>
+          <div class="state" id="update-text"></div>
+        </div>
+        <button class="primary" id="install">Install</button>
+      </div>
+
       <div class="card switch-card" id="switch-card">
         <div>
           <div class="label">Hotkey</div>
@@ -156,12 +198,15 @@
         <div class="keys"><kbd>Ctrl</kbd><span class="plus">+</span><kbd>Alt</kbd><span class="plus">+</span><kbd>B</kbd></div>
         <div class="howto">
           Press in any app, type a reference like <b>John 3:16</b> or words you remember, then press <b>Enter</b> to insert it.
+          Add a translation for one verse: <b style="white-space: nowrap">John 3:16 web</b>.
         </div>
       </div>
 
       <div class="card settings">
-        <!-- Becomes the translation picker when more translations are added. -->
-        <div class="setting"><span>Translation</span><span class="value">KJV</span></div>
+        <div class="setting translation">
+          <div class="top"><span>Translation</span><span class="value" id="translation-name"></span></div>
+          <div class="tiles" id="tiles" role="radiogroup" aria-label="Translation"></div>
+        </div>
         <div class="setting">
           <label for="autostart">Start with Windows</label>
           <input type="checkbox" id="autostart" />
@@ -200,6 +245,9 @@
 
       async function refresh() {
         const s = await invoke("home_status");
+        translations = await invoke("translations");
+        showTranslations();
+        showUpdate(await invoke("update_status"));
         showSwitch(s);
         autostart.checked = s.autostart;
         document.getElementById("version").textContent = "v" + s.version;
@@ -219,6 +267,63 @@
       });
 
       document.getElementById("quit").addEventListener("click", () => invoke("quit_app"));
+
+      // Translation tiles
+      const tiles = document.getElementById("tiles");
+      let translations = { list: [], current: "" };
+
+      function showTranslations() {
+        const current = translations.list.find((t) => t.code === translations.current);
+        document.getElementById("translation-name").textContent = current ? current.name : "";
+        tiles.replaceChildren(
+          ...translations.list.map((t) => {
+            const b = document.createElement("button");
+            b.className = "tile";
+            b.textContent = t.code;
+            b.title = t.name;
+            b.setAttribute("role", "radio");
+            b.setAttribute("aria-checked", String(t.code === translations.current));
+            b.addEventListener("click", async () => {
+              translations.current = await invoke("set_translation", { code: t.code });
+              showTranslations();
+            });
+            return b;
+          })
+        );
+      }
+
+      // Changed from the search bar.
+      listen("translation-changed", (e) => {
+        translations.current = e.payload;
+        showTranslations();
+      });
+
+      // Update offer
+      const updateCard = document.getElementById("update");
+      const install = document.getElementById("install");
+
+      function showUpdate({ version }) {
+        updateCard.hidden = !version;
+        if (version && !install.disabled) {
+          document.getElementById("update-text").textContent = `Version ${version} is ready to install.`;
+        }
+        fit();
+      }
+
+      install.addEventListener("click", async () => {
+        install.disabled = true;
+        install.textContent = "Installing…";
+        document.getElementById("update-text").textContent = "ConcoraKey will restart by itself.";
+        try {
+          await invoke("install_update");
+        } catch (e) {
+          console.error("update:", e);
+          install.disabled = false;
+          install.textContent = "Try again";
+          document.getElementById("update-text").textContent = "The update didn't install. Check your connection.";
+        }
+      });
+      listen("update-status", (e) => showUpdate(e.payload));
 
       // The tray can flip the switch too; stay in step with it.
       listen("switch-changed", (e) => showSwitch(e.payload));
